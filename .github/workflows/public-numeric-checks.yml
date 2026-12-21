@@ -1,0 +1,36 @@
+name: Public numerical package checks
+on:
+  push:
+    paths: ['.github/workflows/public-numeric-checks.yml']
+permissions: {}
+jobs:
+  arithmetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - run: |
+          set -eu
+          sudo apt-get update -qq
+          for p in gm2 regina-rexx elm-compiler libhalide14-0-dev libhalide-dev ispc apl gnu-apl gnuplot fennel processing rebol mercury mercury-compiler byacc flex snobol4 freebasic julia zig minizinc; do
+            v=$(apt-cache policy "$p" | awk '/Candidate:/{print $2}')
+            echo "CANDIDATE $p $v"
+            if [ -n "$v" ] && [ "$v" != "(none)" ]; then
+              sudo apt-get install -y -qq --no-install-recommends "$p" >/dev/null && echo "INSTALLED $p $v" || echo "FAILED $p"
+            fi
+          done
+          echo 'say 2+3*4' > test.rexx
+          echo 'MODULE Test; FROM StrIO IMPORT WriteString; BEGIN IF 2+3*4=14 THEN WriteString("14") END END Test.' > Test.mod
+          if regina ./test.rexx | grep -x 14; then echo PASS-REXX; fi
+          if gm2 -fpim Test.mod -o test && ./test | grep -x 14; then echo PASS-MODULA; fi
+          if fennel -e '(print (+ 2 (* 3 4)))' | grep -x 14; then echo PASS-FENNEL; fi
+          if byacc -V; then echo VERSION-YACC; fi
+          if lex --version; then echo VERSION-LEX; fi
+          if elm --version; then echo VERSION-ELM; fi
+          python3 -m venv env
+          env/bin/pip install --only-binary=:all: ziglang==0.13.0 halide==19.0.0 || true
+          echo 'const std=@import("std"); pub fn main() void { std.debug.print("{d}\\n", .{2+3*4}); }' > sample.zig
+          if env/bin/python -m ziglang run sample.zig 2>&1 | grep -x 14; then echo PASS-ZIG; fi
+          if env/bin/python -c 'import halide as h; x=h.Var("x"); f=h.Func("f"); f[x]=2+3*x; a=f.realize([10]); assert all(a[i]==2+3*i for i in range(10))'; then echo PASS-HALIDE; fi
+          for url in https://fennel-lang.org/downloads/fennel-1.5.3 https://api.github.com/repos/Oldes/Rebol3/releases/latest https://api.github.com/repos/processing/processing4/releases/latest https://dl.mercurylang.org/release/; do
+            curl --max-time 20 -fsSL "$url" -o probe && echo "FOUND $url $(sha256sum probe)" || echo "MISS $url"
+          done
