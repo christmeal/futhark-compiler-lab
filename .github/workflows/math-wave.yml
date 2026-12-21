@@ -1,0 +1,57 @@
+name: Math compiler certification
+on:
+  push:
+    paths: ['.github/workflows/math-wave.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bqn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libffi-dev
+          git clone --recursive https://github.com/dzaima/CBQN.git
+          cd CBQN
+          git rev-parse HEAD
+          make j=2
+          sha256sum BQN
+          printf '•Show +´ 1‿4‿9\n' > test.bqn
+          ./BQN test.bqn | grep -x '14'
+  chapel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: |
+          set -euo pipefail
+          docker pull chapel/chapel:latest
+          docker image inspect chapel/chapel:latest --format '{{json .RepoDigests}}'
+          printf 'var a = [1,2,3]; assert(+ reduce (a*a) == 14);\n' > test.chpl
+          docker run --rm -v "$PWD:/work" -w /work chapel/chapel:latest sh -c 'chpl test.chpl -o /tmp/test && /tmp/test'
+  taichi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: |
+          set -euo pipefail
+          pip install taichi
+          pip freeze
+          cat > test.py <<'EOF'
+          import taichi as ti
+          ti.init(arch=ti.cpu)
+          @ti.kernel
+          def test() -> ti.i32:
+              s = 0
+              for i in range(1,4):
+                  s += i*i
+              return s
+          assert test() == 14
+          print("PASS")
+          EOF
+          python test.py
