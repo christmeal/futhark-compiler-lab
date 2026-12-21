@@ -1,0 +1,29 @@
+name: Public compiler chunk transfer
+on:
+  push:
+    paths: ['.github/workflows/compiler-chunks.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  chunks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Split already-preserved official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
+          cd lab
+          echo '82815151732cce19fea75e49a6a4c354a7a8137a90e9dcb62ebc3cc5f0658612  public-compiler/futhark.tar.xz' | sha256sum -c -
+          mkdir -p public-compiler/chunks
+          split -b 524288 -d -a 3 public-compiler/futhark.tar.xz public-compiler/chunks/futhark-
+          (cd public-compiler/chunks && sha256sum futhark-* > SHA256SUMS && wc -c futhark-* > SIZES)
+          git add public-compiler/chunks
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Preserve verified release in transport-sized chunks'
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main
+          cat public-compiler/chunks/SIZES
