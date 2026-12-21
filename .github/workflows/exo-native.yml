@@ -1,0 +1,67 @@
+name: Public Exo native lab
+on:
+  push:
+    branches: [lab/exo-native]
+    paths: ['.github/workflows/exo-native.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Acquire pinned public source
+        run: |
+          git clone https://github.com/exo-lang/exo.git "$RUNNER_TEMP/exo"
+          cd "$RUNNER_TEMP/exo"
+          git checkout --detach defe17283d15553ca9d6ad70b2e9f4c22ff36ce2
+          test "$(git rev-parse HEAD)" = defe17283d15553ca9d6ad70b2e9f4c22ff36ce2
+          git fsck --full
+      - name: Install locked dependencies and test
+        run: |
+          cd "$RUNNER_TEMP/exo"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          pip install -r requirements.txt
+          pip install --no-deps --no-build-isolation .
+          pip check
+          pip freeze
+          pytest -q -m 'not slow' --maxfail=1
+      - name: Native kernel smoke test
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          cd "$RUNNER_TEMP"
+          cat > kernel.py <<'PY'
+          from exo import proc
+          @proc
+          def axpy(n: size, x: f32[n], y: f32[n]):
+              for i in seq(0,n):
+                  y[i] = y[i] + x[i]
+          PY
+          mkdir -p generated
+          exocc -o generated kernel.py
+          ls -l generated
+          cc -O3 -fPIC -shared generated/*.c -o libkernel.so
+          python - <<'PY'
+          import ctypes as c
+          import time
+          lib=c.CDLL('./libkernel.so')
+          fn=lib.axpy
+          fn.argtypes=[c.c_void_p,c.c_long,c.POINTER(c.c_float),c.POINTER(c.c_float)]
+          fn.restype=None
+          for n in (1,17,1024,65536):
+              x=(c.c_float*n)(*([2]*n))
+              y=(c.c_float*n)(*([3]*n))
+              fn(None,n,x,y)
+              assert all(v==5 for v in y)
+              t=time.perf_counter()
+              for _ in range(100): fn(None,n,x,y)
+              print(n, (time.perf_counter()-t)/100, 'seconds per call')
+          PY
+          sha256sum generated/* libkernel.so
+      - name: Inspect ARM support
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/exo"
+          find src tests -iname '*neon*' -o -iname '*arm*'
+          command -v aarch64-linux-gnu-gcc || true
