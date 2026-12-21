@@ -1,0 +1,47 @@
+name: Public BQN and Nim compiler transfer
+on:
+  push:
+    paths: ['.github/workflows/compiler-chunks-bqn-nim.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  acquire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Build pinned CBQN and obtain signed Ubuntu Nim package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libffi-dev
+          git clone https://github.com/dzaima/CBQN.git cbqn
+          cd cbqn
+          git checkout 33b95935a7ac6142f999891282c9b348b20261db
+          git submodule update --init --recursive
+          git rev-parse HEAD
+          git submodule status --recursive
+          make j=2
+          sha256sum BQN
+          ldd BQN
+          tar -cJf ../cbqn.tar.xz BQN
+          cd ..
+          apt-cache show nim=1.6.14-1ubuntu2 | grep -E '^(Package|Version|SHA256|Filename):'
+          apt-get download nim=1.6.14-1ubuntu2
+          mv nim_*.deb nim.deb
+          sha256sum nim.deb cbqn.tar.xz
+          cd lab
+          mkdir -p public-compiler/bqn-nim
+          for f in cbqn.tar.xz nim.deb; do
+            split -b 524288 -d -a 3 "../$f" "public-compiler/bqn-nim/$f-"
+          done
+          (cd public-compiler/bqn-nim && sha256sum cbqn.tar.xz-* nim.deb-* > SHA256SUMS)
+          (cd .. && sha256sum cbqn.tar.xz nim.deb) > public-compiler/bqn-nim/ARCHIVES.sha256
+          git add public-compiler/bqn-nim
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Preserve pinned BQN binary and Ubuntu Nim package in chunks'
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main
