@@ -1,0 +1,8 @@
+Package: libstd-rust-dev
+Version: 1.75.0+dfsg0ubuntu1-0ubuntu7.4
+Filename: pool/main/r/rustc/libstd-rust-dev_1.75.0+dfsg0ubuntu1-0ubuntu7.4_amd64.deb
+SHA256: b4311b522ad4bbf6a31d0a435fc353ced2083f001f81f7d36aa61d699c4f568f
+Package: libstd-rust-dev
+Version: 1.75.0+dfsg0ubuntu1-0ubuntu7
+Filename: pool/main/r/rustc/libstd-rust-dev_1.75.0+dfsg0ubuntu1-0ubuntu7_amd64.deb
+SHA256: d2825444fda2eee39598aef3c4af483ef666a10540359e72905b4081a8fa9bc8
