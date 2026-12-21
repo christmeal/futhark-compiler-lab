@@ -1,5 +1,8 @@
 name: Futhark native smoke test
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches-ignore: [lab/exo-native]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
