@@ -1,0 +1,21 @@
+name: Icon repair
+on:
+  push:
+    paths: ['.github/workflows/icon-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  icon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y icont iconx
+          dpkg-query -W icont iconx
+          sha256sum "$(command -v icont)" "$(command -v iconx)"
+          printf 'procedure main()\n  write(1*1+2*2+3*3)\nend\n' > test.icn
+          icont test.icn
+          ./test | grep -x 14
