@@ -1,0 +1,48 @@
+name: Chapel LLVM development headers
+on:
+  push:
+    paths: ['.github/workflows/chapel-llvm-headers.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  headers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Extract genuine Debian 13 signed package header trees
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          docker pull debian:13-slim
+          docker image inspect debian:13-slim --format '{{json .RepoDigests}}'
+          docker run --rm -v "$PWD/packages:/packages" -w /packages debian:13-slim sh -ec '
+            apt-get update -qq
+            mkdir root
+            for p in llvm-19-dev libclang-19-dev; do
+              apt-cache show "$p" | grep -E "^(Package|Version|SHA256|Filename):" > "$p.metadata"
+              apt-get download "$p"
+            done
+            sha256sum *.deb > PACKAGES.sha256
+            for f in *.deb; do
+              hash=$(sha256sum "$f" | cut -d" " -f1)
+              grep -F "SHA256: $hash" *.metadata
+              dpkg-deb -x "$f" root
+            done
+            find root/usr/include -name llvm-config.h -o -name Version.h
+            tar -cJf headers.tar.xz -C root usr/include usr/share/doc/llvm-19-dev usr/share/doc/libclang-19-dev
+            sha256sum headers.tar.xz > ARCHIVES.sha256
+          '
+          git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
+          cd lab
+          mkdir -p public-compiler/chapel-llvm-headers
+          cp ../packages/*.metadata ../packages/PACKAGES.sha256 ../packages/ARCHIVES.sha256 public-compiler/chapel-llvm-headers
+          split -b 524288 -d -a 3 ../packages/headers.tar.xz public-compiler/chapel-llvm-headers/headers.tar.xz-
+          (cd public-compiler/chapel-llvm-headers && sha256sum headers.tar.xz-* > SHA256SUMS)
+          git add public-compiler/chapel-llvm-headers
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Stage verified Debian LLVM and Clang development headers'
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main
