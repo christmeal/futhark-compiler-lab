@@ -1,0 +1,74 @@
+name: Polyglotta acquisition
+on:
+  push:
+    paths: ['.github/workflows/polyglotta.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {pkg: rustc, cmd: rustc}
+          - {pkg: nim, cmd: nim}
+          - {pkg: gfortran, cmd: gfortran}
+          - {pkg: gnat, cmd: gnatmake}
+          - {pkg: fp-compiler, cmd: fpc}
+          - {pkg: gnucobol, cmd: cobc}
+          - {pkg: gforth, cmd: gforth}
+          - {pkg: sbcl, cmd: sbcl}
+          - {pkg: guile-3.0, cmd: guile}
+          - {pkg: swi-prolog, cmd: swipl}
+          - {pkg: ghc, cmd: ghc}
+          - {pkg: ocaml, cmd: ocamlc}
+          - {pkg: erlang-base, cmd: erl}
+          - {pkg: elixir, cmd: elixir}
+          - {pkg: r-base-core, cmd: R}
+          - {pkg: octave, cmd: octave}
+          - {pkg: gdc, cmd: gdc}
+          - {pkg: crystal, cmd: crystal}
+          - {pkg: bison, cmd: bison}
+          - {pkg: flex, cmd: flex}
+          - {pkg: glslang-tools, cmd: glslangValidator}
+          - {pkg: spirv-tools, cmd: spirv-val}
+          - {pkg: iverilog, cmd: iverilog}
+          - {pkg: ghdl, cmd: ghdl}
+          - {pkg: yosys, cmd: yosys}
+          - {pkg: wabt, cmd: wat2wasm}
+          - {pkg: raku, cmd: raku}
+          - {pkg: scala, cmd: scala}
+          - {pkg: tcsh, cmd: tcsh}
+          - {pkg: ksh, cmd: ksh}
+          - {pkg: regina-rexx, cmd: regina}
+          - {pkg: libhalide14-0-dev, cmd: ''}
+          - {pkg: ispc, cmd: ispc}
+          - {pkg: julia, cmd: julia}
+          - {pkg: zig, cmd: zig}
+          - {pkg: apl, cmd: apl}
+    steps:
+      - name: Acquire and inventory
+        env:
+          PKG: ${{ matrix.pkg }}
+          CMD: ${{ matrix.cmd }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "$PKG"
+          dpkg-query -W "$PKG"
+          if [ -n "$CMD" ]; then
+            command -v "$CMD"
+            sha256sum "$(command -v "$CMD")"
+          fi
+          if [ "$PKG" = rustc ]; then
+            echo 'fn main(){assert_eq!((1..=3).map(|x|x*x).sum::<i32>(),14);}' > test.rs
+            rustc test.rs && ./test
+          fi
+          if [ "$PKG" = nim ]; then
+            echo 'doAssert 2*3+4 == 10' > test.nim
+            nim c -r test.nim
+          fi
