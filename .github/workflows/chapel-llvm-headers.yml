@@ -34,7 +34,7 @@ jobs:
             find root/usr/include root/usr/lib/llvm-19/include -name llvm-config.h -o -name Version.h
             tar -cf headers.tar -C root usr/include usr/lib/llvm-19/include usr/share/doc/llvm-19-dev usr/share/doc/libclang-19-dev
           '
-          xz -T2 packages/headers.tar
+          xz -T2 -c packages/headers.tar > packages/headers.tar.xz
           (cd packages && sha256sum headers.tar.xz > ARCHIVES.sha256)
           git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
           cd lab
