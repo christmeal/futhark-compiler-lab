@@ -1,0 +1,21 @@
+name: Vala certification
+on:
+  push:
+    paths: ['.github/workflows/vala-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vala:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y valac libglib2.0-dev
+          valac --version
+          sha256sum "$(command -v valac)"
+          printf 'int main () { int s = 0; for (int i=1; i<=3; i++) s += i*i; assert(s==14); return 0; }\n' > test.vala
+          valac test.vala
+          ./test
