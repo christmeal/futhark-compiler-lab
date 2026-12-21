@@ -1,0 +1,39 @@
+name: Alternate numerical sources
+on:
+  push:
+    paths: ['.github/workflows/alternate-numeric.yml']
+permissions: {}
+jobs:
+  arithmetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.4 ispc >/dev/null
+          curl -fsSL https://fennel-lang.org/downloads/fennel-1.5.3 -o fennel
+          echo '7edd9c6b0bb055e29434e655766100609c255be021336f5bb2b572672c55cc10  fennel' | sha256sum -c -
+          if lua5.4 fennel -e '(print (+ 2 (* 3 4)))' | grep -x 14; then echo PASS-FENNEL; fi
+          echo 'export uniform int answer(uniform int a) {return 2+3*a;}' > sample.ispc
+          echo 'extern int answer(int); int main(void){return answer(4)!=14;}' > main.c
+          if ispc --target=sse2-i32x4 sample.ispc -o i.o && gcc main.c i.o -o num && ./num; then echo PASS-ISPC; fi
+          python3 -m venv env
+          env/bin/pip install --only-binary=:all: ziglang==0.13.0
+          echo 'test "arithmetic" {try @import("std").testing.expect(2+3*4==14);}' > t.zig
+          if env/bin/python -m ziglang test t.zig; then echo PASS-ZIG; fi
+          url=https://repo.maven.apache.org/maven2/org/processing/core/3.3.7/core-3.3.7.jar
+          if curl -fsSL "$url" -o core.jar && curl -fsSL "$url.sha1" -o sum && echo "$(cat sum)  core.jar" | sha1sum -c -; then
+            sha256sum core.jar
+            echo 'class P { public static void main(String[] a){if(processing.core.PApplet.sq(4)!=16)throw new Error();}}' > P.java
+            if java -cp core.jar P.java; then echo PASS-PROCESSING-CORE; fi
+          fi
+          curl -fsSL https://api.github.com/repos/Oldes/Rebol3/releases/latest -o rel
+          jq -r '.assets[]|select(.name=="rebol3-core-linux-x64.gz")|[.browser_download_url,.digest]|@tsv' rel > candidate
+          if read -r url digest < candidate && [[ "$digest" == sha256:* ]] && [[ "$url" == https://github.com/Oldes/Rebol3/releases/download/* ]]; then
+            curl -fsSL "$url" -o rebol.gz
+            echo "${digest#sha256:}  rebol.gz" | sha256sum -c -
+            gunzip rebol.gz && chmod +x rebol
+            if ./rebol -qs --do 'print 2 + (3 * 4)' | grep -x 14; then echo PASS-REBOL; fi
+          fi
+          curl -fsSL https://dl.mercurylang.org/release/ | grep -Eo 'mercury-srcdist-[0-9.]+\.tar\.xz' | sort -Vu | tail -2
