@@ -31,10 +31,11 @@ jobs:
               grep -F "SHA256: $hash" *.metadata
               dpkg-deb -x "$f" root
             done
-            find root/usr/include -name llvm-config.h -o -name Version.h
-            tar -cJf headers.tar.xz -C root usr/include usr/share/doc/llvm-19-dev usr/share/doc/libclang-19-dev
-            sha256sum headers.tar.xz > ARCHIVES.sha256
+            find root/usr/include root/usr/lib/llvm-19/include -name llvm-config.h -o -name Version.h
+            tar -cf headers.tar -C root usr/include usr/lib/llvm-19/include usr/share/doc/llvm-19-dev usr/share/doc/libclang-19-dev
           '
+          xz -T2 packages/headers.tar
+          (cd packages && sha256sum headers.tar.xz > ARCHIVES.sha256)
           git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
           cd lab
           mkdir -p public-compiler/chapel-llvm-headers
