@@ -1,0 +1,26 @@
+name: Polyglotta wave two
+on:
+  push:
+    paths: ['.github/workflows/polyglotta2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acquire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        pkg: ["bwbasic","ucblogo","chicken-bin","clisp","clips","clojure","smlnj","mlton","iconc","gprolog","fsharp","haxe","vala","groff","csound","puredata","openscad","povray","godot3","basex","algol68g","emacs-nox","fennel","ecl","gambas3","squeak-vm","processing","rebol","powershell","mercury","idris2","oberon","aplus-fsf"]
+    steps:
+      - name: Package acquisition
+        env:
+          PKG: ${{ matrix.pkg }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "$PKG"
+          dpkg-query -W "$PKG"
+          dpkg -L "$PKG" | grep -E '/(bin|sbin)/' || true
