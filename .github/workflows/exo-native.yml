@@ -25,9 +25,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           source "$RUNNER_TEMP/venv/bin/activate"
           pip install uv==0.9.18
+          uv lock --no-upgrade
+          git diff -- uv.lock
           uv export --locked --all-groups --no-emit-project -o "$RUNNER_TEMP/locked.txt"
           pip install --require-hashes -r "$RUNNER_TEMP/locked.txt"
-          pip install --no-deps .
+          python -c "import setuptools" || { echo "Missing locked build backend"; exit 1; }
+          pip install --no-deps --no-build-isolation .
           pip check
           pip freeze
       - name: Upstream regression tests
@@ -36,6 +39,7 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           pytest -q -m 'not slow' --maxfail=1
       - name: Native kernel smoke test
+        if: success() || failure()
         run: |
           source "$RUNNER_TEMP/venv/bin/activate"
           cd "$RUNNER_TEMP"
