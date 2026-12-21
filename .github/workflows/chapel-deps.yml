@@ -1,0 +1,41 @@
+name: Chapel Debian runtime dependencies
+on:
+  push:
+    paths: ['.github/workflows/chapel-deps.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  deps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Retrieve signed Debian 13 toolchain dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          docker pull debian:13-slim
+          docker image inspect debian:13-slim --format '{{json .RepoDigests}}'
+          docker run --rm -v "$PWD/packages:/packages" -w /packages debian:13-slim sh -ec '
+            apt-get update -qq
+            for p in libclang-cpp19 clang-19 llvm-19 llvm-19-runtime llvm-19-linker-tools libclang-common-19-dev libhwloc-dev libunwind-dev; do
+              apt-cache show "$p" | grep -E "^(Package|Version|SHA256|Filename):" > "$p.metadata"
+              apt-get download "$p"
+            done
+            sha256sum *.deb > ARCHIVES.sha256
+          '
+          git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
+          cd lab
+          mkdir -p public-compiler/chapel-deps
+          cp ../packages/*.metadata ../packages/ARCHIVES.sha256 public-compiler/chapel-deps
+          for f in ../packages/*.deb; do
+            split -b 524288 -d -a 3 "$f" "public-compiler/chapel-deps/$(basename "$f")-"
+          done
+          (cd public-compiler/chapel-deps && sha256sum *.deb-* > SHA256SUMS)
+          git add public-compiler/chapel-deps
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Stage signed Debian Chapel runtime dependencies'
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main
