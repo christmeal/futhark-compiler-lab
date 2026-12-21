@@ -17,22 +17,31 @@ jobs:
           git checkout --detach defe17283d15553ca9d6ad70b2e9f4c22ff36ce2
           test "$(git rev-parse HEAD)" = defe17283d15553ca9d6ad70b2e9f4c22ff36ce2
           git fsck --full
-      - name: Install locked dependencies and test
+          git submodule update --init --recursive
+          git submodule status --recursive
+      - name: Install locked dependencies
         run: |
           cd "$RUNNER_TEMP/exo"
           python3 -m venv "$RUNNER_TEMP/venv"
           source "$RUNNER_TEMP/venv/bin/activate"
-          pip install -r requirements.txt
-          pip install --no-deps --no-build-isolation .
+          pip install uv==0.9.18
+          uv export --locked --all-groups --no-emit-project -o "$RUNNER_TEMP/locked.txt"
+          pip install --require-hashes -r "$RUNNER_TEMP/locked.txt"
+          pip install --no-deps .
           pip check
           pip freeze
+      - name: Upstream regression tests
+        run: |
+          cd "$RUNNER_TEMP/exo"
+          source "$RUNNER_TEMP/venv/bin/activate"
           pytest -q -m 'not slow' --maxfail=1
       - name: Native kernel smoke test
         run: |
           source "$RUNNER_TEMP/venv/bin/activate"
           cd "$RUNNER_TEMP"
           cat > kernel.py <<'PY'
-          from exo import proc
+          from __future__ import annotations
+          from exo import *
           @proc
           def axpy(n: size, x: f32[n], y: f32[n]):
               for i in seq(0,n):
@@ -64,4 +73,11 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/exo"
           find src tests -iname '*neon*' -o -iname '*arm*'
-          command -v aarch64-linux-gnu-gcc || true
+          command -v aarch64-linux-gnu-gcc || (sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu)
+      - name: Cross compile generated kernel
+        run: |
+          cd "$RUNNER_TEMP"
+          aarch64-linux-gnu-gcc -O3 -march=armv8-a+simd -c generated/kernel.c -o kernel-arm64.o
+          readelf -h kernel-arm64.o
+          aarch64-linux-gnu-objdump -d kernel-arm64.o
+          sha256sum kernel-arm64.o
