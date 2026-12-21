@@ -1,0 +1,57 @@
+name: Public remaining toolchain distributions
+on:
+  push:
+    paths: ['.github/workflows/remaining-toolchains.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  transfer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Stage official Rust, Chapel and Taichi distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/christmeal/futhark-compiler-lab.git lab
+          mkdir packages
+          cd packages
+          sudo apt-get update -qq
+          for p in rustc libstd-rust-1.75 libstd-rust-dev; do
+            apt-cache show "$p" | grep -E '^(Package|Version|SHA256|Filename):' > "$p.metadata"
+            apt-get download "$p"
+          done
+          curl -fL --retry 2 'https://github.com/chapel-lang/chapel/releases/download/2.11.0/chapel-2.11.0-1.debian13.amd64.deb' -o chapel.deb
+          echo '94eb4f2cdbbfc8d73cf5200c13d636db7c7705de70594c78a93dbd24b2926826  chapel.deb' | sha256sum -c -
+          python3 -m pip download --only-binary=:all: --no-deps 'taichi==1.7.4' 'colorama==0.4.6' 'dill==0.4.1' 'rich==14.2.0' 'markdown-it-py==4.0.0' 'mdurl==0.1.2'
+          echo '6f1303aedae3ea25e33cef5f30259fc2f66c7f0287433c4e31bdb25fdcd4d81e  taichi-1.7.4-cp312-cp312-manylinux_2_27_x86_64.whl' | sha256sum -c -
+          sha256sum *.deb *.whl > ARCHIVES.sha256
+          cd ../lab
+          mkdir -p public-compiler/remaining
+          cp ../packages/*.metadata ../packages/ARCHIVES.sha256 public-compiler/remaining/
+          for f in ../packages/*.deb ../packages/*.whl; do
+            split -b 524288 -d -a 3 "$f" "public-compiler/remaining/$(basename "$f")-"
+          done
+          (cd public-compiler/remaining && sha256sum *.deb-* *.whl-* > SHA256SUMS)
+          git add public-compiler/remaining
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Stage pinned public compiler distributions in chunks'
+          git -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push origin HEAD:main
+  icon:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify previously unresolved Icon package naming
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y icont iconx
+          dpkg-query -W icont iconx
+          printf 'procedure main()\n  write(1*1+2*2+3*3)\nend\n' > generic.icn
+          icont generic.icn
+          ./generic | grep -x 14
