@@ -1,0 +1,44 @@
+name: Vector certification
+on:
+  push:
+    paths: ['.github/workflows/vector-certification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y rustc nim
+          cat > dot.rs <<'EOF'
+          use std::io::{self,Read};
+          fn main(){let mut s=String::new();io::stdin().read_to_string(&mut s).unwrap();let v:Vec<f64>=s.split_whitespace().map(|x|x.parse().unwrap()).collect();assert!(v.len()%2==0);println!("{}",v.chunks(2).map(|p|p[0]*p[1]).sum::<f64>());}
+          EOF
+          cat > dot.nim <<'EOF'
+          import strutils
+          let v=stdin.readAll.splitWhitespace
+          assert v.len mod 2 == 0
+          var s=0.0
+          for i in countup(0,v.len-2,2):
+            s+=v[i].parseFloat*v[i+1].parseFloat
+          echo s
+          EOF
+          rustc -O dot.rs -o rustdot
+          nim c -d:release --out:nimdot dot.nim
+          python3 - <<'PY'
+          import random,math,subprocess
+          r=random.Random(712)
+          for exe in ['rustdot','nimdot']:
+              count=0
+              for n in [1,3,8,31,128,1024]:
+                  for _ in range(32):
+                      p=[(r.uniform(-2,2),r.uniform(-2,2)) for i in range(n)]
+                      got=float(subprocess.check_output(['./'+exe],input=' '.join(str(x) for pair in p for x in pair),text=True))
+                      assert math.isclose(got,math.fsum(a*b for a,b in p),rel_tol=1e-12,abs_tol=1e-12)
+                      count+=1
+              print(exe,count,'PASS')
+          PY
