@@ -1,0 +1,75 @@
+name: ARCANA public language tests
+on:
+  push:
+    branches: [lab/arcana-native]
+    paths: ['.github/workflows/arcana.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Fennel
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.4
+          git clone https://github.com/bakpakin/Fennel.git fennel-src
+          cd fennel-src
+          git checkout --detach d370f8d14236c346ae65c18e1bf3921652b6bbee
+          git fsck --full
+          cat LICENSE*
+          make LUA=lua5.4
+          ./fennel --eval '(assert (= 32 (+ (* 1 4) (* 2 5) (* 3 6))))'
+          ./fennel --eval '(print (+ (* 1 4) (* 2 5) (* 3 6)))'
+          wc -c fennel fennel.lua
+          sha256sum fennel fennel.lua
+          make test LUA=lua5.4
+      - name: Janet
+        if: always()
+        run: |
+          set -euo pipefail
+          git clone https://github.com/janet-lang/janet.git janet-src
+          cd janet-src
+          git checkout --detach 77462cdce03e517dcfae12d6571d896c60e3763a
+          git fsck --full
+          cat LICENSE*
+          make -j2
+          build/janet -e '(assert (= 32 (+ (* 1 4) (* 2 5) (* 3 6))))'
+          build/janet -e '(print (+ (* 1 4) (* 2 5) (* 3 6)))'
+          file build/janet
+          wc -c build/janet
+          sha256sum build/janet
+          make test
+      - name: Wren embedded VM
+        if: always()
+        run: |
+          set -euo pipefail
+          git clone https://github.com/wren-lang/wren.git wren-src
+          cd wren-src
+          git checkout --detach 99d2f0b8fc2686134b32b18166e037639f7e9f2c
+          git fsck --full
+          cat LICENSE*
+          cat > smoke.c <<'EOF'
+          #include "wren.h"
+          #include <stdio.h>
+          static void output(WrenVM *vm, const char *s) { (void)vm; fputs(s,stdout); }
+          int main(void) {
+            WrenConfiguration c; wrenInitConfiguration(&c); c.writeFn=output;
+            WrenVM *vm=wrenNewVM(&c);
+            WrenInterpretResult r=wrenInterpret(vm,"main","var x = 1*4 + 2*5 + 3*6\nSystem.print(x)\n");
+            int ok=r==WREN_RESULT_SUCCESS;
+            if(ok){wrenEnsureSlots(vm,1);wrenGetVariable(vm,"main","x",0);ok=wrenGetSlotDouble(vm,0)==32;}
+            wrenFreeVM(vm);return !ok;
+          }
+          EOF
+          cc -O2 -Isrc/include -Isrc/vm -Isrc/optional smoke.c src/vm/*.c src/optional/*.c -lm -o smoke
+          ./smoke
+          file smoke
+          wc -c smoke
+          sha256sum smoke
