@@ -1,0 +1,58 @@
+name: BEAM native certification
+on:
+  push:
+    branches: [lab/arcana-native]
+    paths: ['.github/workflows/beam.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: erlef/setup-beam@8736e9244717f9207464c14c6051b71d22253f60
+        with:
+          otp-version: '27.3.4'
+          elixir-version: '1.18.4'
+          install-hex: false
+          install-rebar: false
+      - name: Compile and certify
+        run: |
+          set -euo pipefail
+          uname -m
+          elixir --version
+          cat > beam_math.erl <<'EOF'
+          -module(beam_math).
+          -export([test/0]).
+          test() ->
+            Parent = self(),
+            Jobs = [spawn_monitor(fun() -> Parent ! {result, self(), lists:sum([I*J || J <- lists:seq(1,100)])} end) || I <- lists:seq(1,64)],
+            lists:foreach(fun({{Pid,Ref},I}) ->
+              receive {result,Pid,V} -> true = (V =:= I*5050) after 5000 -> error(timeout) end,
+              receive {'DOWN',Ref,process,Pid,normal} -> ok after 5000 -> error(worker_failure) end
+            end, lists:zip(Jobs,lists:seq(1,64))),
+            32 = lists:sum([A*B || {A,B} <- lists:zip([1,2,3],[4,5,6])]),
+            io:format("Erlang: 64 concurrent results and dot product passed~n").
+          EOF
+          erlc beam_math.erl
+          erl -noshell -pa . -eval 'beam_math:test(), halt(0).'
+          cat > beam_math.ex <<'EOF'
+          defmodule BeamMath do
+            def test do
+              values = 1..64 |> Task.async_stream(fn i -> Enum.sum(for j <- 1..100, do: i*j) end, max_concurrency: 8, timeout: 5000) |> Enum.to_list()
+              expected = for i <- 1..64, do: {:ok, i*5050}
+              true = values == expected
+              32 = Enum.zip([1,2,3],[4,5,6]) |> Enum.map(fn {a,b} -> a*b end) |> Enum.sum()
+              IO.puts("Elixir: 64 concurrent results and dot product passed")
+            end
+          end
+          EOF
+          elixirc beam_math.ex
+          elixir -pa . -e 'BeamMath.test()'
+          wc -c *.beam
+          sha256sum *.beam
+          erl -noshell -eval 'io:format("OTP root: ~s~n",[code:root_dir()]),halt().'
