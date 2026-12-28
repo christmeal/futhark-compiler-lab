@@ -1,0 +1,160 @@
+name: Public OTP supervision regression
+on:
+  push:
+    branches: [lab/arcana-native]
+    paths: ['.github/workflows/beam-supervision.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: erlef/setup-beam@8736e9244717f9207464c14c6051b71d22253f60
+        with:
+          otp-version: '27.3.4.21'
+          elixir-version: '1.18.4'
+          install-hex: false
+          install-rebar: false
+      - name: Compile and verify public mathematical worker and supervision
+        run: |
+          set -euo pipefail
+          uname -m
+          elixir --version
+          cat > lab_worker.erl <<'EOF'
+          -module(lab_worker).
+          -behaviour(gen_server).
+          -export([start_link/0, calc/3, init/1, handle_call/3, handle_cast/2]).
+          start_link() -> gen_server:start_link(?MODULE, [], []).
+          init([]) -> {ok, undefined}.
+          valid(A) when is_list(A) -> length(A) =< 256 andalso lists:all(fun(X) -> is_integer(X) andalso abs(X) =< 1000000 end,A);
+          valid(_) -> false.
+          calc(sum,A,[]) -> lists:sum(A);
+          calc(sumsq,A,[]) -> lists:sum([X*X || X <- A]);
+          calc(dot,A,B) when length(A) =:= length(B) -> lists:sum([X*Y || {X,Y} <- lists:zip(A,B)]);
+          calc(_,_,_) -> error(invalid_operation).
+          handle_call({calc,Op,A,B},_From,S) ->
+              Reply = case valid(A) andalso valid(B) of
+                  true -> try {ok,calc(Op,A,B)} catch error:invalid_operation -> {error,invalid_operation} end;
+                  false -> {error,invalid_data}
+              end,
+              {reply,Reply,S};
+          handle_call(_,_,S) -> {reply,{error,invalid_request},S}.
+          handle_cast(_,S) -> {noreply,S}.
+          EOF
+          cat > lab_sup.erl <<'EOF'
+          -module(lab_sup).
+          -behaviour(supervisor).
+          -export([start_link/0, init/1, worker/2]).
+          start_link() -> supervisor:start_link(?MODULE, []).
+          init([]) ->
+              Children = [#{id => I, start => {lab_worker,start_link,[]}, restart => permanent,
+                            shutdown => 1000, type => worker, modules => [lab_worker]} || I <- lists:seq(1,8)],
+              {ok, {#{strategy => one_for_one, intensity => 3, period => 5}, Children}}.
+          worker(S,I) ->
+              {I,P,worker,_} = lists:keyfind(I,1,supervisor:which_children(S)),
+              P.
+          EOF
+          cat > lab_batch.ex <<'EOF'
+          defmodule LabBatch do
+            @limit 64
+            defp vector(""), do: []
+            defp vector(s) do
+              a = String.split(s, ",", trim: false)
+              if length(a) > 256, do: raise(ArgumentError, "vector bound")
+              Enum.map(a, fn x ->
+                case Integer.parse(x) do
+                  {v, ""} when abs(v) <= 1_000_000 -> v
+                  _ -> raise ArgumentError, "invalid number"
+                end
+              end)
+            end
+            def parse(line) do
+              case String.split(line, "\t", trim: false) do
+                [op, a, b] when op in ["sum","sumsq","dot"] ->
+                  {Map.fetch!(%{"sum" => :sum, "sumsq" => :sumsq, "dot" => :dot}, op), vector(a), vector(b)}
+                _ -> raise ArgumentError, "invalid request"
+              end
+            end
+            def run(lines) when length(lines) <= @limit do
+              ops = Enum.map(lines, &parse/1)
+              {:ok, s} = :lab_sup.start_link()
+              {:ok, t} = Task.Supervisor.start_link()
+              try do
+                Task.Supervisor.async_stream_nolink(t, Enum.with_index(ops), fn {{op,a,b},i} ->
+                  p = :lab_sup.worker(s, rem(i,8)+1)
+                  GenServer.call(p, {:calc,op,a,b}, 1000)
+                end, max_concurrency: 8, ordered: true, timeout: 2000, on_timeout: :kill_task)
+                |> Enum.map(fn
+                  {:ok, {:ok, n}} -> n
+                  other -> raise "batch failed: #{inspect(other)}"
+                end)
+              after
+                Supervisor.stop(t)
+                Supervisor.stop(s)
+              end
+            end
+            defp replacement(s, old, tries) when tries > 0 do
+              p = :lab_sup.worker(s,1)
+              if is_pid(p) and p != old, do: p, else: (Process.sleep(10); replacement(s,old,tries-1))
+            end
+            defp replacement(_,_,0), do: raise("worker restart timeout")
+            def test do
+              expected = Enum.map(1..64, &(&1*5050))
+              lines = for i <- 1..64, do: "sum\t" <> Enum.join(for(j <- 1..100, do: i*j),",") <> "\t"
+              ^expected = run(lines)
+              [32,14,0] = run(["dot\t1,2,3\t4,5,6","sumsq\t1,-2,3\t","sum\t\t"])
+              {:ok,s} = :lab_sup.start_link()
+              p = :lab_sup.worker(s,1)
+              sibling = :lab_sup.worker(s,2)
+              m = Process.monitor(p)
+              Process.exit(p,:kill)
+              receive do
+                {:DOWN,^m,:process,^p,:killed} -> :ok
+              after 1000 -> raise "missing monitor"
+              end
+              new = replacement(s,p,100)
+              true = new != p
+              ^sibling = :lab_sup.worker(s,2)
+              {:ok,32} = GenServer.call(new,{:calc,:dot,[1,2,3],[4,5,6]})
+              {:error,:invalid_data} = GenServer.call(new,{:calc,:sum,[1000001],[]})
+              {:error,:invalid_operation} = GenServer.call(new,{:calc,:dot,[1],[2,3]})
+              Supervisor.stop(s)
+              {:ok,t} = Task.Supervisor.start_link()
+              [{:ok, 1}, {:exit, _}, {:ok, 9}] =
+                Task.Supervisor.async_stream_nolink(t,[1,2,3],fn
+                  2 -> exit(:intentional_test)
+                  n -> n*n
+                end, ordered: true, timeout: 1000) |> Enum.to_list()
+              Supervisor.stop(t)
+              for bad <- ["eval\t1\t","sum\t1;2\t","sum\t1000001\t"] do
+                rejected = try do parse(bad); false rescue ArgumentError -> true end
+                true = rejected
+              end
+              IO.puts("BEAM_TEST_PASS 64 concurrent sums; 3 numerical cases; supervised restart; sibling survival; monitored death; error isolation; 5 invalid requests")
+            end
+            def cli do
+              # Bounded request bytes; no expression evaluation or dynamic atom creation.
+              data = IO.binread(:stdio, 1_048_577)
+              unless is_binary(data) and byte_size(data) <= 1_048_576, do: raise("input bound")
+              lines = String.split(data,"\n",trim: true)
+              true = length(lines) <= @limit
+              Enum.each(run(lines), &IO.puts("RESULT " <> Integer.to_string(&1)))
+            end
+          end
+          EOF
+          erlc -Werror lab_worker.erl lab_sup.erl
+          elixirc -pa . --warnings-as-errors lab_batch.ex
+          erl -noshell -pa . -eval '{ok,S}=lab_sup:start_link(),{ok,32}=gen_server:call(lab_sup:worker(S,1),{calc,dot,[1,2,3],[4,5,6]}),io:format("ERLANG_DIRECT_PASS~n"),halt(0).'
+          elixir -pa . -e 'LabBatch.test()'
+          printf 'dot\t1,2,3\t4,5,6\nsumsq\t1,-2,3\t\n' | elixir -pa . -e 'LabBatch.cli()' | tee cli.log
+          test "$(cat cli.log)" = "$(printf 'RESULT 32\nRESULT 14')"
+          sha256sum *.beam
+          for f in *.beam; do printf 'BEAM_BYTES %s ' "$f"; base64 -w0 "$f"; echo; done
+          root="$(erl -noshell -eval 'io:format("~s",[code:root_dir()]),halt().')"
+          file "$root"/erts-*/bin/beam.smp
+          readelf -l "$root"/erts-*/bin/beam.smp | grep -E 'interpreter|INTERP' || true
